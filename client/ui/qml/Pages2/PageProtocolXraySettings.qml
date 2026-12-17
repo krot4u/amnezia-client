@@ -2,8 +2,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-import SortFilterProxyModel 0.2
-
 import PageEnum 1.0
 import ProtocolEnum 1.0
 import Style 1.0
@@ -16,6 +14,38 @@ import "../Components"
 
 PageType {
     id: root
+
+    focusOnActivation: false
+
+    readonly property bool hasWriteAccess: ServersUiController.isProcessedServerHasWriteAccess()
+
+    property string portText: ""
+
+    function save() {
+        var errs = XrayConfigModel.validationErrors()
+        if (errs.length > 0) {
+            PageController.showErrorMessage(errs.join("\n"))
+            return
+        }
+
+        var headerText = qsTr("Save settings?")
+        var descriptionText = XrayConfigModel.saveDescription(root.portText)
+        var yesButtonText = qsTr("Continue")
+        var noButtonText = qsTr("Cancel")
+        var yesButtonFunction = function() {
+            if (ConnectionController.isConnected && ServersUiController.serverDefaultContainer(ServersUiController.defaultServerId) === ServersUiController.processedContainerIndex) {
+                PageController.showNotificationMessage(qsTr("Unable change settings while there is an active connection"))
+                return
+            }
+
+            var touchesServer = XrayConfigModel.pendingChangeTouchesServer(root.portText)
+            if (touchesServer)
+                PageController.goToPage(PageEnum.PageSetupWizardInstalling)
+            InstallController.updateServerConfig(ServersUiController.processedServerId, ServersUiController.processedContainerIndex, ProtocolEnum.Xray, touchesServer)
+        }
+        var noButtonFunction = function() {}
+        Dialogs.askQuestion(headerText, descriptionText, yesButtonText, noButtonText, yesButtonFunction, noButtonFunction)
+    }
 
     function formatTransport(value) {
         if (value === "raw") return "RAW (TCP)"
@@ -31,194 +61,206 @@ PageType {
         return value
     }
 
-    BackButtonType {
-        id: backButton
+    function formatFlow(value) {
+        return value === "" ? qsTr("Empty") : value
+    }
 
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.topMargin: 20 + PageController.safeAreaTopMargin
+    Connections {
+        target: InstallController
 
-        onFocusChanged: {
-            if (this.activeFocus) {
-                listView.positionViewAtBeginning()
-            }
+        function onXrayKeyMigrationNeedsConfirm(message) {
+            PageController.showBusyIndicator(false)
+            Dialogs.askQuestion(
+                qsTr("Recreate XRay with new keys?"),
+                message,
+                qsTr("Continue"),
+                qsTr("Cancel"),
+                function() {
+                    InstallController.updateServerConfig(ServersUiController.processedServerId,
+                                                         ServersUiController.processedContainerIndex,
+                                                         ProtocolEnum.Xray, true, true)
+                },
+                function() {})
         }
     }
 
-    ListViewType {
-        id: listView
+    FlickableType {
+        id: flickable
 
-        anchors.top: backButton.bottom
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: saveButton.visible ? saveButton.top : parent.bottom
+        anchors.bottomMargin: saveButton.visible ? 24 : 0
 
-        enabled: ServersUiController.isProcessedServerHasWriteAccess()
-        model: XrayConfigModel
+        contentHeight: content.implicitHeight
 
-        delegate: ColumnLayout {
-            width: listView.width
+        ColumnLayout {
+            id: content
 
-            property alias focusItemId: textFieldWithHeaderType.textField
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
 
             spacing: 0
 
-            RowLayout {
+            NavigationBarType {
                 Layout.fillWidth: true
-                Layout.leftMargin: 16
-                Layout.rightMargin: 16
-                Layout.topMargin: 0
 
-                BaseHeaderType {
-                    Layout.fillWidth: true
-                    headerText: qsTr("XRay VLESS settings")
-                }
+                title: qsTr("XRay VLESS settings")
 
-                ImageButtonType {
-                    Layout.alignment: Qt.AlignTop | Qt.AlignRight
-                    implicitWidth: 40
-                    implicitHeight: 40
-                    image: "qrc:/images/controls/more-vertical.svg"
-                    imageColor: AmneziaStyle.color.paleGray
+                IconButtonType {
+                    enabled: root.hasWriteAccess
+                    icon.source: "qrc:/images/controls/more-vertical.svg"
                     onClicked: PageController.goToPage(PageEnum.PageProtocolXraySnapshots)
                 }
             }
 
-            LabelTextType {
-                Layout.fillWidth: true
+            LinkButtonType {
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
-                Layout.topMargin: 4
+
+                size: LinkButtonType.Medium
+                horizontalPadding: 14
+                verticalPadding: 8
+
                 text: qsTr("More about settings")
-                color: AmneziaStyle.color.goldenApricot
-                font.pixelSize: 16
-                lineHeight: 24 + LanguageUiController.getLineHeightAppend()
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: Qt.openUrlExternally("https://docs.amnezia.org")
-                }
+
+                onClicked: Qt.openUrlExternally("https://docs.amnezia.org")
             }
 
-            TextFieldWithHeaderType {
-                id: textFieldWithHeaderType
+            TextFieldType {
+                id: portField
+
                 Layout.fillWidth: true
-                Layout.topMargin: 32
+                Layout.topMargin: 24
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
-                enabled: listView.enabled
+
+                enabled: root.hasWriteAccess
                 headerText: qsTr("Port")
-                textField.text: port
-                textField.maximumLength: 5
-                textField.validator: IntValidator {
-                    bottom: 1; top: 65535
-                }
-                textField.onEditingFinished: {
-                    if (textField.text !== port) port = textField.text
-                }
+                placeholderText: XrayConfigModel.portDefault()
                 checkEmptyText: true
-            }
 
-            LabelWithButtonType {
-                Layout.fillWidth: true
-                Layout.topMargin: 16
-                text: qsTr("Transport")
-                descriptionText: root.formatTransport(transport)
-                rightImageSource: "qrc:/images/controls/chevron-right.svg"
-                enabled: listView.enabled
-                clickedFunction: function() {
-                    PageController.goToPage(PageEnum.PageProtocolXrayTransportSettings)
+                Binding {
+                    target: portField.textField
+                    property: "text"
+                    value: XrayConfigModel.port
+                    when: !portField.textField.activeFocus
+                    restoreMode: Binding.RestoreNone
+                }
+
+                textField.maximumLength: 5
+                textField.validator: RegularExpressionValidator {
+                    regularExpression: /^(|\d{1,4}|[1-5]\d{4}|6[0-4]\d{3}|65[0-4]\d{2}|655[0-2]\d|6553[0-5])$/
+                }
+                textField.onActiveFocusChanged: {
+                    if (textField.activeFocus && textField.text === "" && XrayConfigModel.port !== "") {
+                        textField.text = XrayConfigModel.port
+                    }
+                }
+                textField.onTextChanged: root.portText = textField.text
+                textField.onTextEdited: XrayConfigModel.port = textField.text
+                textField.onEditingFinished: {
+                    var v = portField.textField.text
+                    if (v !== "") {
+                        var n = parseInt(v, 10)
+                        if (isNaN(n) || n < 1)
+                            n = 1
+                        if (n > 65535)
+                            n = 65535
+                        v = String(n)
+                        if (portField.textField.text !== v)
+                            portField.textField.text = v
+                    }
+                    if (v !== XrayConfigModel.port)
+                        XrayConfigModel.port = v
                 }
             }
 
-            DividerType {
-            }
-
-            LabelWithButtonType {
+            ListItemType {
                 Layout.fillWidth: true
-                text: qsTr("Security")
-                descriptionText: root.formatSecurity(security)
-                rightImageSource: "qrc:/images/controls/chevron-right.svg"
-                enabled: listView.enabled
-                clickedFunction: function() {
-                    PageController.goToPage(PageEnum.PageProtocolXraySecuritySettings)
-                }
-            }
-
-            DividerType {
-            }
-
-            LabelWithButtonType {
-                Layout.fillWidth: true
-                text: qsTr("Flow")
-                descriptionText: flow
-                rightImageSource: "qrc:/images/controls/chevron-right.svg"
-                enabled: listView.enabled
-                clickedFunction: function() {
-                    PageController.goToPage(PageEnum.PageProtocolXrayFlowSettings)
-                }
-            }
-
-            DividerType {
-            }
-
-            Item {
-                Layout.fillWidth: true; Layout.preferredHeight: 24
-            }
-
-            BasicButtonType {
-                id: saveButton
-                Layout.fillWidth: true
-                Layout.bottomMargin: 8
+                Layout.topMargin: 24
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
-                // Show Save immediately while user edits port, even before focus loss.
-                visible: listView.enabled && (XrayConfigModel.hasUnsavedChanges || textFieldWithHeaderType.textField.text !== port)
-                enabled: visible && textFieldWithHeaderType.errorText === ""
-                text: qsTr("Save")
-                onClicked: function() {
-                    forceActiveFocus()
-                    var headerText = qsTr("Save settings?")
-                    var descriptionText = qsTr("All users with whom you shared a connection with will no longer be able to connect to it.")
-                    var yesButtonText = qsTr("Continue")
-                    var noButtonText = qsTr("Cancel")
-                    var yesButtonFunction = function() {
-                        if (ConnectionController.isConnected && ServersModel.getDefaultServerData("defaultContainer") === ServersUiController.processedContainerIndex) {
-                            PageController.showNotificationMessage(qsTr("Unable change settings while there is an active connection"))
-                            return
-                        }
 
-                        PageController.goToPage(PageEnum.PageSetupWizardInstalling);
-                        InstallController.updateContainer(ServersUiController.getServerId(ServersUiController.processedServerIndex), ServersUiController.processedContainerIndex, ProtocolEnum.Xray)
-                    }
-                    var noButtonFunction = function() {
-                        if (!GC.isMobile()) saveButton.forceActiveFocus()
-                    }
-                    showQuestionDrawer(headerText, descriptionText, yesButtonText, noButtonText, yesButtonFunction, noButtonFunction)
-                }
-                Keys.onEnterPressed: saveButton.clicked()
-                Keys.onReturnPressed: saveButton.clicked()
+                enabled: root.hasWriteAccess
+                text: qsTr("Transport")
+                subtitle: root.formatTransport(XrayConfigModel.transport)
+                trailingIconSource: "qrc:/images/controls/chevron-right.svg"
+
+                onClicked: PageController.goToPage(PageEnum.PageProtocolXrayTransportSettings)
             }
 
-            LabelWithButtonType {
+            ListItemType {
                 Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+
+                enabled: root.hasWriteAccess
+                text: qsTr("Security")
+                subtitle: root.formatSecurity((XrayConfigModel.security === "reality" && XrayConfigModel.transport === "mkcp") ? "none" : XrayConfigModel.security)
+                trailingIconSource: "qrc:/images/controls/chevron-right.svg"
+
+                onClicked: PageController.goToPage(PageEnum.PageProtocolXraySecuritySettings)
+            }
+
+            ListItemType {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+
+                enabled: root.hasWriteAccess
+                text: qsTr("Flow")
+                subtitle: root.formatFlow(((XrayConfigModel.transport === "" || XrayConfigModel.transport === "raw") && (XrayConfigModel.security === "tls" || XrayConfigModel.security === "reality")) ? XrayConfigModel.flow : "")
+                trailingIconSource: "qrc:/images/controls/chevron-right.svg"
+
+                onClicked: PageController.goToPage(PageEnum.PageProtocolXrayFlowSettings)
+            }
+
+            ListItemType {
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+
+                visible: root.hasWriteAccess
                 text: qsTr("Reset settings")
-                textColor: AmneziaStyle.color.vibrantRed
-                visible: listView.enabled
-                clickedFunction: function() {
+                destructive: true
+
+                onClicked: {
                     var yesButtonFunction = function() {
+                        PageController.showNotificationMessage(
+                            qsTr("Settings were reset to defaults. Tap Save to apply them on the server."))
                         XrayConfigModel.resetToDefaults()
                     }
-                    showQuestionDrawer(qsTr("Reset settings?"), qsTr("All XRay settings will be restored to defaults."),
+                    Dialogs.askQuestion(qsTr("Reset settings?"), qsTr("All XRay settings will be restored to defaults."),
                         qsTr("Reset"), qsTr("Cancel"), yesButtonFunction, function() {
                         })
                 }
             }
 
             Item {
-                Layout.fillWidth: true; Layout.preferredHeight: 32
+                Layout.fillWidth: true
+                Layout.preferredHeight: saveButton.visible ? 0 : 16 + PageController.safeAreaBottomMargin
             }
+        }
+    }
+
+    ButtonType {
+        id: saveButton
+
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 16
+        anchors.rightMargin: 16
+        anchors.bottomMargin: 8 + PageController.safeAreaBottomMargin
+
+        visible: root.hasWriteAccess
+        enabled: XrayConfigModel.hasUnsavedChanges && root.portText !== ""
+        text: qsTr("Save")
+
+        onClicked: {
+            saveButton.forceActiveFocus()
+            root.save()
         }
     }
 }

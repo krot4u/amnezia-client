@@ -10,6 +10,10 @@ sudo iptables -C FORWARD -i docker0 ! -o docker0 -j ACCEPT || sudo iptables -A F
 sudo iptables -C FORWARD -i docker0 -o docker0 -j ACCEPT || sudo iptables -A FORWARD -i docker0 -o docker0 -j ACCEPT
 
 # Tuning network
+# Telegram proxies (mtproxy/telemt/tproxy) each open hundreds of middle-proxy
+# connections; the default nf_conntrack_max (often 8192) overflows and new
+# connections get dropped, so raise it.
+sudo sysctl -w net.netfilter.nf_conntrack_max=262144 2>/dev/null || true; \
 sudo sysctl fs.file-max=51200; \
 sudo sysctl net.core.rmem_max=67108864; \
 sudo sysctl net.core.wmem_max=67108864; \
@@ -29,3 +33,21 @@ sudo sysctl net.ipv4.tcp_rmem="4096 87380 67108864"; \
 sudo sysctl net.ipv4.tcp_wmem="4096 65536 67108864"; \
 sudo sysctl net.ipv4.tcp_mtu_probing=1; \
 sudo sysctl net.ipv4.tcp_congestion_control=hybla
+
+# cover CVE-2026-98432
+v=$(uname -r); v=${v%%-*}
+case $v in
+  5.10.*) fix=5.10.272 ;;
+  6.1.*)  fix=6.1.190  ;;
+  6.6.*)  fix=6.6.159  ;;
+  6.12.*) fix=6.12.113 ;;
+  6.18.*) fix=6.18.56  ;;
+  7.2.*)  fix=7.2.10   ;;
+  *)      fix=7.3      ;;
+esac
+
+le() { printf '%s\n' "$1" "$2" | sort -V -C; }
+if le 4.4 "$v" && ! le "$fix" "$v"; then
+  R=(-p tcp -m u32 --u32 "0>>24&0xF=6:15" -j DROP -m comment --comment cve-2026-98432)
+  iptables -t raw -C PREROUTING "${R[@]}" 2>/dev/null || iptables -t raw -I PREROUTING "${R[@]}"
+fi

@@ -31,6 +31,8 @@ public:
     void removeServer(const QString &serverId);
     serverConfigUtils::ConfigType serverKind(const QString &serverId) const;
 
+    std::optional<QJsonObject> serverJsonById(const QString &serverId) const;
+
     std::optional<SelfHostedAdminServerConfig> selfHostedAdminConfig(const QString &serverId) const;
     std::optional<SelfHostedUserServerConfig> selfHostedUserConfig(const QString &serverId) const;
     std::optional<NativeServerConfig> nativeConfig(const QString &serverId) const;
@@ -48,7 +50,11 @@ public:
 
     void clearServers();
 
+    QString nextAvailableServerName() const;
+
     void invalidateCache();
+
+    int unsupportedFormatConfigsCount() const;
 
 signals:
     void serverAdded(const QString &serverId);
@@ -75,6 +81,7 @@ private:
     QVector<QString> m_orderedServerIds;
 
     QString m_defaultServerId;
+    int m_unsupportedFormatConfigsCount = 0;
 };
 
 #endif // SECURESERVERSREPOSITORY_H

@@ -10,6 +10,8 @@ deploy/build_64/*
 winbuild*.bat
 .cache/
 .vscode/
+.venv/
+.cursor*
 
 
 # Qt-es
@@ -151,3 +153,4 @@ client/platforms/windows/drivers/*.sys
 client/platforms/windows/drivers/*.cat
 client/platforms/windows/drivers/*.pdb
 
+gwenv.sh
